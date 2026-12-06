@@ -1,4 +1,5 @@
 using System.Linq;
+using System.IO.Compression;
 using NetVips;
 using Newtonsoft.Json.Linq;
 using MtExtract;
@@ -220,6 +221,23 @@ internal static class ImageWriter
             for (var i = 0; i < bytes.Length; i += 2) (bytes[i], bytes[i + 1]) = (bytes[i + 1], bytes[i]);
         }
         File.WriteAllBytes(path, bytes);
+        WriteCompressedSidecars(bytes, path);
+    }
+
+    /// CompressionLevel.SmallestSize = maximum effort per codec (gzip level 9,
+    /// brotli quality 11) - smallest sidecars, slower encode; a one-time cost at
+    /// extraction, paid once per tile for these tiny (a few KB) height tiles.</summary>
+    private static void WriteCompressedSidecars(byte[] bytes, string binPath)
+    {
+        WriteCompressed(bytes, binPath + ".gz", stream => new GZipStream(stream, CompressionLevel.SmallestSize));
+        WriteCompressed(bytes, binPath + ".br", stream => new BrotliStream(stream, CompressionLevel.SmallestSize));
+    }
+
+    private static void WriteCompressed(byte[] bytes, string path, Func<Stream, Stream> wrap)
+    {
+        using var file = File.Create(path);
+        using var comp = wrap(file);
+        comp.Write(bytes, 0, bytes.Length);
     }
 
     /// <summary>8-bit min/max-normalized preview, resampled so the longer edge is
