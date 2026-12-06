@@ -44,6 +44,8 @@ prints to stdout; pak-package paths are used without the extension where noted.
 | `loc` | the English locres: namespace → key → value |
 | `locfind <needle>` | search the locres values (English table only) for a substring |
 | `veh <path> <rowName>` | a vehicle row's restrictions only (Parts, flags, classes, tags) |
+| `typedump <path> <typeRegex> [max]` | full JSON of the first `max` exports of each matching type (e.g. `MotorTownRoad`, `MotorTownRoadSplineComponent`) |
+| `enum <regex>` | enum values and struct property layouts from the usmap (e.g. `EMTRoadFlags`, `MotorTownRoad`) - the only place native bitmask names live |
 
 ## Typical flows
 

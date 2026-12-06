@@ -52,7 +52,7 @@ the extractor's details (options, failure signatures).
 
 ```
 out/
-  amc-web/data/       out_*.json (areas, delivery points, bus stops, houses, cargo tables, names)
+  amc-web/data/       out_*.json (areas, delivery points, bus stops, houses, roads, cargo tables, names)
   amc-web/map/        map.png + tiles/{z}_{x}_{y}.avif (native zoom = 4096px map at z4)
   wiki/               vehicles/, parts/, cargos/, cargo_space/, list_of_*.txt, vehicle_comparison.txt
   richtags/           rich_text_tags.md

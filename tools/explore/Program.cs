@@ -138,6 +138,43 @@ internal static class Program
                 Console.WriteLine(package.Json(index).ToString(Newtonsoft.Json.Formatting.Indented));
                 return 0;
             }
+            case "enum":
+            {
+                // enum <regex> - enum names + values from the usmap
+                var regex = new Regex(args[1], RegexOptions.IgnoreCase);
+                var mappings = assets.Provider.MappingsForGame!;
+                foreach (var (name, values) in mappings.Enums)
+                {
+                    if (!regex.IsMatch(name)) continue;
+                    Console.WriteLine($"{name}: " + string.Join(", ", values.Select(kv => $"{kv.Value}={kv.Key}")));
+                }
+                foreach (var (name, type) in mappings.Types)
+                {
+                    if (!regex.IsMatch(name)) continue;
+                    Console.WriteLine($"struct {name} : {type.SuperType}");
+                    foreach (var p in type.Properties.Values) Console.WriteLine($"  {p.Name}: {p.MappingType.Type} {p.MappingType.StructType ?? p.MappingType.EnumName ?? ""}");
+                }
+                return 0;
+            }
+            case "typedump":
+            {
+                // typedump <path> <typeRegex> [max] - full json of the first N exports of a type
+                var package = assets.Package(args[1]);
+                if (package is null) { Console.Error.WriteLine($"package not found: {args[1]}"); return 1; }
+                var regex = new Regex($"^(?:{args[2]})$", RegexOptions.IgnoreCase);
+                var max = args.Length > 3 ? int.Parse(args[3]) : 1;
+                var seen = new Dictionary<string, int>();
+                for (var i = 0; i < package.Exports.Count; i++)
+                {
+                    var t = package.Exports[i].ExportType;
+                    if (!regex.IsMatch(t)) continue;
+                    if (seen.GetValueOrDefault(t) >= max) continue;
+                    seen[t] = seen.GetValueOrDefault(t) + 1;
+                    Console.WriteLine($"=== export {i} ({t})");
+                    Console.WriteLine(package.Json(i).ToString(Newtonsoft.Json.Formatting.Indented));
+                }
+                return 0;
+            }
             case "loc":
             {
                 var localization = assets.LoadLocalization();

@@ -123,10 +123,13 @@ public static class Output
         File.WriteAllBytes(path, bytes);
     }
 
-    /// <summary>Writes 2-space indented JSON with no trailing newline, like serde and JSON.stringify did.</summary>
-    public static void WriteJson(string path, JToken json, string label)
+    /// <summary>
+    /// Writes 2-space indented JSON with no trailing newline, like serde and JSON.stringify did;
+    /// <paramref name="indented"/> false writes it on one line (bulk coordinate files).
+    /// </summary>
+    public static void WriteJson(string path, JToken json, string label, bool indented = true)
     {
-        Write(path, json.ToString(Formatting.Indented));
+        Write(path, json.ToString(indented ? Formatting.Indented : Formatting.None));
         var count = json is JArray array ? array.Count : ((JObject)json).Count;
         Console.WriteLine($"  {Path.GetFileName(path),-32} {count} {label}");
     }

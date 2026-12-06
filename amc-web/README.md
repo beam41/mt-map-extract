@@ -43,6 +43,7 @@ Symptoms of a mismatch:
 | `out_delivery_point.json` | every `DeliveryPoint` blueprint matched against the world, with its production/demand/storage configs |
 | `out_bus_stop.json` | `BusStop_0*_C` / `BusTerminal_01_C` actors |
 | `out_house.json` | `House_C` actors joined with the `Houses` data table |
+| `out_road.json` | every `MotorTownRoad` spline (`common/RoadExtractor.cs`): Hermite curve flattened to a world polyline (cm, flat `[x,y,z,...]`), `kind` from `EMTRoadType`/`EMTRoadFlags` (paved/dirt/gravel/mud/offroad/track/raceline), drawn width (`MapDrawWidth`, lanes, or the landscape spline under it x `CopyFromLandscapeWidthMultiplier`; ~2/3 of roads sit on World Partition landscape splines and fall back to 7 m). `MapDrawWidth == 0` roads are left out, as the game leaves them off its map; ends are extended to the nearest road unless `MapDraw*Extension` is `Off`. Written on one line |
 | `out_cargo_key.json` / `out_cargo_metadata.json` | the `Cargos` data table (plus `Cargos_ScheduleI` when the game still ships it) |
 | `out_cargo_name.json`, `out_cargo_type_name.json`, `out_vehicles_name.json` | data tables joined with `Game.locres` for all 23 cultures |
 | | `out_cargo_type_name.json` has an entry per type in the cargo table, so its keys line up with `out_cargo_key.json` |

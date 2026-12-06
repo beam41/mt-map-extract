@@ -72,6 +72,8 @@ internal static class Program
 
                 Write("out_bus_stop.json", world.BusStops(), "bus stops");
                 Write("out_house.json", world.Houses(), "houses");
+                // One line: tens of thousands of coordinates; indenting them would triple the file.
+                Output.WriteJson(opts.Out("out_road.json"), new RoadExtractor(assets).Roads(), "roads", indented: false);
                 return true;
             });
 
