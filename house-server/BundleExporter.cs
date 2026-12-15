@@ -8,7 +8,8 @@ namespace HouseServer;
 /// <code>
 /// manifest.json                  rows, steps, file paths, failures
 /// models/{buildingKey}_{step}.glb same bytes /api/buildings/{key}/{step}.glb serves
-/// ground/{kind}.png              same bytes /api/ground/{kind}.png serves
+/// textures/tex-<sha16>.webp      shared textures referenced by the GLBs (`EXT_texture_webp`)
+/// ground/{kind}.webp             same bytes /api/ground/{kind}.webp serves
 /// </code>
 /// Goes through <see cref="HouseStore"/>, so the disk cache is filled (and reused) on the way.
 /// </summary>
@@ -66,11 +67,15 @@ public static class BundleExporter
         var ground = new JObject();
         foreach (var kind in HouseStore.GroundTextures.Keys)
         {
-            if (store.GroundPng(kind) is not { } png) continue;
-            var file = $"ground/{kind}.png";
-            File.WriteAllBytes(Path.Combine(outDir, file), png);
+            if (store.GroundWebp(kind) is not { } webp) continue;
+            var file = $"ground/{kind}.webp";
+            File.WriteAllBytes(Path.Combine(outDir, file), webp);
             ground[kind] = file;
         }
+
+        // The GLBs reference shared textures by their root-relative URI
+        // (/api/houses/textures/<name>); ship the files alongside so a static host can map them.
+        var textures = store.CopySharedTexturesTo(Path.Combine(outDir, "textures"));
 
         var manifest = new JObject
         {
@@ -79,6 +84,7 @@ public static class BundleExporter
             ["space"] = "glTF: meters, Y-up; UE (x, y, z) -> (x, z, y) / 100; origin = actor root. "
                         + "Place with the world dump's building location/rotation, as the house-server does.",
             ["groundTextures"] = ground,
+            ["textures"] = new JArray(textures),
             ["buildings"] = buildings,
         };
         File.WriteAllText(Path.Combine(outDir, "manifest.json"), manifest.ToString());

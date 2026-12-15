@@ -106,6 +106,15 @@ app.MapGet("/api/buildings/{buildingKey}/{step:int}.glb", (string buildingKey, i
     return Results.Bytes(glb, "model/gltf-binary");
 });
 
+app.MapGet("/api/houses/textures/{name}", (string name, HouseStore store, HttpResponse response) =>
+{
+    var webp = store.SharedTexture(name);
+    if (webp is null) return Results.NotFound();
+
+    response.Headers.CacheControl = "public, max-age=86400";
+    return Results.Bytes(webp, "image/webp");
+});
+
 app.MapGet("/api/ground/{kind}.webp", (string kind, HouseStore store, HttpResponse response) =>
 {
     var webp = store.GroundWebp(kind);

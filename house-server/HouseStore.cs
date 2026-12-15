@@ -115,6 +115,35 @@ public sealed class HouseStore
         ["normal"] = "MotorTown/Content/Env/Textures/T_GroundGrass_01_N",
     };
 
+    /// <summary>The content-addressed shared texture files (`tex-*.webp`) written by the
+    /// exporter so far; static export copies them next to the models.</summary>
+    public IReadOnlyList<string> CopySharedTexturesTo(string dir)
+    {
+        if (!Directory.Exists(_glbDir)) return Array.Empty<string>();
+        Directory.CreateDirectory(dir);
+        var names = new List<string>();
+        foreach (var source in Directory.GetFiles(_glbDir, "tex-*.webp"))
+        {
+            var name = Path.GetFileName(source);
+            File.Copy(source, Path.Combine(dir, name), overwrite: true);
+            names.Add(name);
+        }
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
+
+    /// <summary>A shared external texture (`tex-<sha16>.webp`) by name, or null.</summary>
+    public byte[]? SharedTexture(string name)
+    {
+        if (name.Length != 25 || !name.StartsWith("tex-", StringComparison.Ordinal)
+            || !name.EndsWith(".webp", StringComparison.Ordinal)) return null;
+        for (var i = 4; i < 20; i++)
+            if (!(name[i] is (>= '0' and <= '9') or (>= 'a' and <= 'f'))) return null;
+
+        var file = Path.Combine(_glbDir, name);
+        return File.Exists(file) ? File.ReadAllBytes(file) : null;
+    }
+
     /// <summary>A ground texture as WebP, or null for an unknown kind. Cached like the GLBs.
     /// The ground is opaque in the viewer, so alpha is dropped and both textures are lossy WebP
     /// (color q85, normal q90 — 2.0 MB PNG → ~0.2-0.3 MB each).</summary>
