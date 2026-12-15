@@ -118,6 +118,25 @@ public sealed class GlbExporter(AssetSource assets, ILogger<GlbExporter> log, in
         return new VertexBuilder(new VertexPositionNormal(position, normal), new VertexTexture1(new Vector2(v.UV.U, v.UV.V)));
     }
 
+    private sealed record ConstantLook(Vector4 BaseColor, Vector3? Emissive, float Metallic, float Roughness);
+
+    /// <summary>
+    /// Base <c>Material</c> assets whose look lives entirely in the shader graph: no diffuse
+    /// texture, no color/scalar parameters, so <see cref="CMaterialParams2"/> comes back empty and
+    /// they would export flat white. Keyed by name because the pak exposes nothing else to tell
+    /// them apart. Factors are linear, as glTF expects.
+    /// </summary>
+    private static readonly Dictionary<string, ConstantLook> ConstantLooks = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Lamp lens: warm glowing white (LightIntensity 2.5 on the _Inst variant in game).
+        ["M_Streetlamp"] = new(new Vector4(1, 0.95f, 0.83f, 1), new Vector3(1, 0.90f, 0.68f), 0, 0.5f),
+        ["M_Streetlamp_Inst"] = new(new Vector4(1, 0.95f, 0.83f, 1), new Vector3(1, 0.90f, 0.68f), 0, 0.5f),
+        // Full metal, near mirror-smooth.
+        ["Mirror_Mat"] = new(new Vector4(0.68f, 0.76f, 0.83f, 1), null, 1, 0.03f),
+        // Near-black CRT glass with a faint glow.
+        ["Mat_TVScreen"] = new(new Vector4(0.012f, 0.018f, 0.024f, 1), new Vector3(0.01f, 0.02f, 0.025f), 0.25f, 0.15f),
+    };
+
     private MaterialBuilder Material(UMaterialInterface? material, Dictionary<string, MaterialBuilder> cache)
     {
         var key = material?.GetPathName() ?? "";
@@ -125,7 +144,13 @@ public sealed class GlbExporter(AssetSource assets, ILogger<GlbExporter> log, in
 
         var builder = new MaterialBuilder(material?.Name ?? "default").WithMetallicRoughnessShader()
             .WithMetallicRoughness(0, 0.8f);
-        if (material is not null)
+        if (material is not null && ConstantLooks.TryGetValue(material.Name, out var look))
+        {
+            builder.WithBaseColor(look.BaseColor);
+            if (look.Emissive is { } emissive) builder.WithEmissive(emissive);
+            builder.WithMetallicRoughness(look.Metallic, look.Roughness);
+        }
+        else if (material is not null)
         {
             var parameters = new CMaterialParams2();
             material.GetParams(parameters, EMaterialFormat.AllLayers);

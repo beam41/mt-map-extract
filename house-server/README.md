@@ -70,5 +70,9 @@ then any `*Diffuse*`/`*BaseColor*`/`*BaseTexture*` texture parameter (`PM_Diffus
 `BaseTexture` on `M_GenericBase` — the palette atlas most Synty props sample), then the first
 non-normal/mask texture (often an engine default — a prop that renders flat grey usually means a
 missing name here). The tint comes from `DiffuseColors`, then `*BaseColor*` colors (`BaseColor_Tint`
-on the `MI_Matte*` family, white texture × tint). No normal/ORM maps; point lights are ignored;
+on the `MI_Matte*` family, white texture × tint). A few base `Material` assets keep their whole look
+in the shader graph and expose no texture or parameters (`M_Streetlamp[_Inst]` lamp lenses,
+`Mirror_Mat`, `Mat_TVScreen`); they would export flat white, so `GlbExporter.ConstantLooks` maps
+them by name to hand-picked linear base color / emissive / metallic / roughness factors. Add new
+constant-only materials there — there is no texture to extract. No normal/ORM maps; point lights are ignored;
 `buildingStep` > 0 rows are exported but untested.
