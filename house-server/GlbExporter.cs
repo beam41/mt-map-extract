@@ -1,5 +1,10 @@
 using System.Collections.Concurrent;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SkiaSharp;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
@@ -41,8 +46,16 @@ public sealed class GlbExporter(AssetSource assets, ILogger<GlbExporter> log, in
 
     private readonly ConcurrentDictionary<string, MemoryImage?> _textures = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Not thread-safe (the pak provider isn't) — callers serialize.</summary>
-    public byte[] Export(string name, IReadOnlyList<MeshPart> parts)
+    /// <summary>The URI prefix the amc-backend serves externalised textures under
+    /// (`GET /api/houses/textures/tex-&lt;hash&gt;.webp`, same immutable cache policy as models).</summary>
+    public const string TextureUriPrefix = "/api/houses/textures/";
+
+    /// <summary>Not thread-safe (the pak provider isn't) — callers serialize. When
+    /// <paramref name="writeTexture"/> is given, the GLB's embedded PNGs are re-encoded as WebP,
+    /// written out as content-addressed `tex-&lt;hash&gt;.webp` files, and referenced by URI via
+    /// <c>EXT_texture_webp</c> instead of being embedded — the same texture used by many buildings
+    /// is then fetched (and cached) once.</summary>
+    public byte[] Export(string name, IReadOnlyList<MeshPart> parts, Action<string, byte[]>? writeTexture = null)
     {
         var scene = new SceneBuilder(name);
         var meshes = new Dictionary<string, MeshBuilder?>(StringComparer.OrdinalIgnoreCase);
@@ -58,7 +71,140 @@ public sealed class GlbExporter(AssetSource assets, ILogger<GlbExporter> log, in
             scene.AddRigidMesh(mesh, GltfToUe * part.Transform * UeToGltf);
         }
 
-        return scene.ToGltf2().WriteGLB().ToArray();
+        var glb = scene.ToGltf2().WriteGLB().ToArray();
+        return writeTexture is null ? glb : ExternalizeTextures(glb, writeTexture);
+    }
+
+    /// <summary>Rewrites the GLB SharpGLTF produced so every embedded image becomes an external
+    /// content-addressed WebP referenced through <c>EXT_texture_webp</c>. The image bufferViews are
+    /// dropped from the binary chunk and the remaining bufferViews re-laid out. JSON chunk edits
+    /// are minimal so the mesh data is byte-for-byte what SharpGLTF wrote.</summary>
+    private static byte[] ExternalizeTextures(byte[] glb, Action<string, byte[]> writeTexture)
+    {
+        const uint GlbMagic = 0x46546C67; // "glTF"
+        if (glb.Length < 20 || BitConverter.ToUInt32(glb, 0) != GlbMagic) return glb;
+
+        var jsonLen = BitConverter.ToInt32(glb, 12);
+        var binChunk = 20 + jsonLen;
+        if (binChunk + 8 > glb.Length) return glb;
+        var binLen = BitConverter.ToInt32(glb, binChunk);
+        var bin = glb.AsSpan(binChunk + 8, binLen).ToArray();
+
+        var root = JsonNode.Parse(glb.AsSpan(20, jsonLen))!.AsObject();
+        if (root["images"] is not JsonArray images || images.Count == 0) return glb;
+        if (root["bufferViews"] is not JsonArray bvs) return glb;
+
+        var droppedBv = new HashSet<int>();
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in images)
+        {
+            if (node is not JsonObject image || image["bufferView"] is not { } bvNode) continue;
+            var bvIndex = bvNode.GetValue<int>();
+            if (bvs[bvIndex] is not JsonObject bv) continue;
+
+            var offset = bv["byteOffset"]?.GetValue<int>() ?? 0;
+            var length = bv["byteLength"]!.GetValue<int>();
+            var webp = EncodeWebp(bin.AsSpan(offset, length));
+            var hash = Convert.ToHexString(SHA256.HashData(webp)).ToLowerInvariant()[..16];
+            var fileName = $"tex-{hash}.webp";
+            if (emitted.Add(fileName)) writeTexture(fileName, webp);
+
+            image.Remove("bufferView");
+            image["mimeType"] = "image/webp";
+            image["uri"] = TextureUriPrefix + fileName;
+            droppedBv.Add(bvIndex);
+        }
+        if (droppedBv.Count == 0) return glb;
+
+        if (root["textures"] is JsonArray textures)
+        {
+            foreach (var node in textures)
+            {
+                if (node is not JsonObject texture || texture["source"] is not { } sourceNode) continue;
+                var source = sourceNode.GetValue<int>();
+                texture.Remove("source");
+                var extensions = texture["extensions"] as JsonObject ?? new JsonObject();
+                if (extensions.Parent is null) texture["extensions"] = extensions;
+                extensions["EXT_texture_webp"] = new JsonObject { ["source"] = JsonValue.Create(source) };
+            }
+        }
+
+        var extensionsUsed = root["extensionsUsed"] as JsonArray;
+        if (extensionsUsed is null)
+        {
+            extensionsUsed = new JsonArray();
+            root["extensionsUsed"] = extensionsUsed;
+        }
+        if (!extensionsUsed.Any(e => (string?)e == "EXT_texture_webp"))
+            extensionsUsed.Add("EXT_texture_webp");
+
+        // Re-lay out the bufferViews: drop image views, keep everything else in order and remap.
+        var remap = new int[bvs.Count];
+        var newBvs = new JsonArray();
+        using var ms = new MemoryStream();
+        for (var i = 0; i < bvs.Count; i++)
+        {
+            if (bvs[i] is not JsonObject bv) { remap[i] = -1; continue; }
+            if (droppedBv.Contains(i)) { remap[i] = -1; continue; }
+
+            var copy = JsonNode.Parse(bv.ToJsonString())!.AsObject();
+            var offset = copy["byteOffset"]?.GetValue<int>() ?? 0;
+            var length = copy["byteLength"]!.GetValue<int>();
+            while (ms.Length % 4 != 0) ms.WriteByte(0);
+            var newOffset = (int)ms.Length;
+            ms.Write(bin, offset, length);
+            remap[i] = newBvs.Count;
+            copy.Remove("byteOffset");
+            if (newOffset > 0) copy["byteOffset"] = JsonValue.Create(newOffset);
+            newBvs.Add(copy);
+        }
+        while (ms.Length % 4 != 0) ms.WriteByte(0);
+        var newBin = ms.ToArray();
+
+        if (root["accessors"] is JsonArray accessors)
+        {
+            foreach (var node in accessors)
+            {
+                if (node is JsonObject accessor && accessor["bufferView"] is { } refNode)
+                {
+                    var old = refNode.GetValue<int>();
+                    if (old >= 0 && old < remap.Length && remap[old] >= 0)
+                        accessor["bufferView"] = JsonValue.Create(remap[old]);
+                }
+            }
+        }
+
+        // The old JsonArray still owns its children; assign after replacing it with the new array.
+        root["bufferViews"] = newBvs;
+        root["buffers"] = new JsonArray(new JsonObject { ["byteLength"] = JsonValue.Create(newBin.Length) });
+
+        var json = Encoding.UTF8.GetBytes(root.ToJsonString(new JsonSerializerOptions { WriteIndented = false }));
+        var padded = (json.Length + 3) & ~3;
+        var total = 12 + 8 + padded + 8 + newBin.Length;
+        using var outStream = new MemoryStream(total);
+        using var writer = new BinaryWriter(outStream);
+        writer.Write(GlbMagic);
+        writer.Write(2u);
+        writer.Write((uint)total);
+        writer.Write((uint)padded);
+        writer.Write(0x4E4F534Au); // "JSON"
+        writer.Write(json);
+        for (var i = json.Length; i < padded; i++) writer.Write((byte)0x20);
+        writer.Write((uint)newBin.Length);
+        writer.Write(0x004E4942u); // "BIN\0"
+        writer.Write(newBin);
+        writer.Flush();
+        return outStream.ToArray();
+    }
+
+    private static byte[] EncodeWebp(ReadOnlySpan<byte> png)
+    {
+        using var bitmap = SKBitmap.Decode(png.ToArray())
+            ?? throw new InvalidOperationException("texture could not be decoded for WebP re-encode");
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Webp, 82)
+            ?? throw new InvalidOperationException("texture could not be encoded as WebP");
+        return data.ToArray();
     }
 
     private MeshBuilder? BuildMesh(MeshPart part, Dictionary<string, MaterialBuilder> materials)

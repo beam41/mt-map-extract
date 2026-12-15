@@ -14,7 +14,7 @@ public sealed class HouseStore
 {
     /// <summary>Bump when the GLB output changes: stale disk caches are ignored and model URLs
     /// change, so browsers holding a cached copy refetch.</summary>
-    public const int ExporterVersion = 7;
+    public const int ExporterVersion = 8;
 
     private readonly Lock _pak = new();
     private readonly BuildingAssembler _assembler;
@@ -90,7 +90,15 @@ public sealed class HouseStore
             var parts = _assembler.Assemble(buildingKey, step);
             if (parts is null) return null;
 
-            var glb = _exporter.Export(id, parts);
+            // Shared textures are written next to the GLBs (`tex-<hash>.webp`) and referenced by
+            // URI, so the same texture used by many buildings is stored/transferred once.
+            var glb = _exporter.Export(id, parts, (textureName, bytes) =>
+            {
+                var textureFile = Path.Combine(_glbDir, textureName);
+                if (File.Exists(textureFile)) return;
+                Directory.CreateDirectory(_glbDir);
+                File.WriteAllBytes(textureFile, bytes);
+            });
             _log.LogInformation("{Building}: {Parts} mesh parts, {Kb} KB", id, parts.Count, glb.Length / 1024);
 
             Directory.CreateDirectory(_glbDir);
