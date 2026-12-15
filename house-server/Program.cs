@@ -106,13 +106,13 @@ app.MapGet("/api/buildings/{buildingKey}/{step:int}.glb", (string buildingKey, i
     return Results.Bytes(glb, "model/gltf-binary");
 });
 
-app.MapGet("/api/ground/{kind}.png", (string kind, HouseStore store, HttpResponse response) =>
+app.MapGet("/api/ground/{kind}.webp", (string kind, HouseStore store, HttpResponse response) =>
 {
-    var png = store.GroundPng(kind);
-    if (png is null) return Results.NotFound();
+    var webp = store.GroundWebp(kind);
+    if (webp is null) return Results.NotFound();
 
     response.Headers.CacheControl = "public, max-age=86400";
-    return Results.Bytes(png, "image/png");
+    return Results.Bytes(webp, "image/webp");
 });
 
 app.Run();

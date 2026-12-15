@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -197,12 +198,47 @@ public sealed class GlbExporter(AssetSource assets, ILogger<GlbExporter> log, in
         return outStream.ToArray();
     }
 
-    private static byte[] EncodeWebp(ReadOnlySpan<byte> png)
+    /// <summary>Re-encodes PNG bytes as lossy WebP (libwebp VP8). WebP also supports lossless
+    /// (VP8L) but these textures are photographic/atlas data where lossy q82 is 3-10× smaller at
+    /// visually identical quality. With <paramref name="keepAlpha"/> false the alpha channel is
+    /// dropped: WebP stores alpha losslessly, and for the opaque ground textures that plane alone
+    /// costs more than the whole RGB image.</summary>
+    internal static byte[] EncodeWebp(ReadOnlySpan<byte> png, int quality = 82, bool keepAlpha = true)
     {
-        using var bitmap = SKBitmap.Decode(png.ToArray())
+        var bytes = png.ToArray();
+        using var decoded = SKBitmap.Decode(bytes)
             ?? throw new InvalidOperationException("texture could not be decoded for WebP re-encode");
-        using var image = SKImage.FromBitmap(bitmap);
-        using var data = image.Encode(SKEncodedImageFormat.Webp, 82)
+        if (!keepAlpha)
+        {
+            // Output an opaque bitmap: WebP stores any alpha plane losslessly, and for the opaque
+            // ground textures that plane costs more than the RGB data itself. Read unpremultiplied
+            // pixels (handing the RGBA bitmap to an SKCanvas composites it over black, which
+            // darkens semitransparent pixels), force alpha to 255, and encode from an
+            // SKAlphaType.Opaque bitmap so no alpha chunk is written.
+            var w = decoded.Width;
+            var h = decoded.Height;
+            var unpremul = new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+            var rgba = new byte[w * h * 4];
+            var handle = GCHandle.Alloc(rgba, GCHandleType.Pinned);
+            try
+            {
+                var pixmap = decoded.PeekPixels()
+                    ?? throw new InvalidOperationException("texture could not be read for WebP re-encode");
+                pixmap.ReadPixels(unpremul, handle.AddrOfPinnedObject(), unpremul.RowBytes);
+            }
+            finally { handle.Free(); }
+            for (var i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
+
+            var opaqueInfo = new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Opaque);
+            using var opaque = new SKBitmap(opaqueInfo);
+            Marshal.Copy(rgba, 0, opaque.GetPixels(), rgba.Length);
+            using var opaqueImage = SKImage.FromBitmap(opaque);
+            using var opaqueData = opaqueImage.Encode(SKEncodedImageFormat.Webp, quality)
+                ?? throw new InvalidOperationException("texture could not be encoded as WebP");
+            return opaqueData.ToArray();
+        }
+        using var image = SKImage.FromBitmap(decoded);
+        using var data = image.Encode(SKEncodedImageFormat.Webp, quality)
             ?? throw new InvalidOperationException("texture could not be encoded as WebP");
         return data.ToArray();
     }

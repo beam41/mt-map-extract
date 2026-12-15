@@ -115,8 +115,10 @@ public sealed class HouseStore
         ["normal"] = "MotorTown/Content/Env/Textures/T_GroundGrass_01_N",
     };
 
-    /// <summary>A ground texture as PNG, or null for an unknown kind. Cached like the GLBs.</summary>
-    public byte[]? GroundPng(string kind)
+    /// <summary>A ground texture as WebP, or null for an unknown kind. Cached like the GLBs.
+    /// The ground is opaque in the viewer, so alpha is dropped and both textures are lossy WebP
+    /// (color q85, normal q90 — 2.0 MB PNG → ~0.2-0.3 MB each).</summary>
+    public byte[]? GroundWebp(string kind)
     {
         if (!GroundTextures.TryGetValue(kind, out var path)) return null;
         var id = "ground_" + kind;
@@ -126,15 +128,16 @@ public sealed class HouseStore
         {
             if (_glbs.TryGetValue(id, out hit)) return hit;
 
-            var file = Path.Combine(_glbDir, id + ".png");
+            var file = Path.Combine(_glbDir, id + ".webp");
             if (File.Exists(file)) return _glbs[id] = File.ReadAllBytes(file);
 
             var png = _exporter.TexturePng(path);
             if (png is null) return null;
 
+            var webp = GlbExporter.EncodeWebp(png, kind == "normal" ? 90 : 85, keepAlpha: false);
             Directory.CreateDirectory(_glbDir);
-            File.WriteAllBytes(file, png);
-            return _glbs[id] = png;
+            File.WriteAllBytes(file, webp);
+            return _glbs[id] = webp;
         }
     }
 }
