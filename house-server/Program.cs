@@ -89,7 +89,7 @@ app.MapGet("/api/houses/{housingKey}", async (string housingKey, HouseStore stor
         ["ownerName"] = housing?["ownerName"],
         ["worldFetchedAt"] = snapshot.FetchedAt.ToString("O"),
         ["groundTextures"] = new JObject(HouseStore.GroundTextures.Keys.Select(kind =>
-            new JProperty(kind, $"/api/ground/{kind}.png?v={HouseStore.ExporterVersion}"))),
+            new JProperty(kind, $"/api/ground/{kind}.webp?v={HouseStore.ExporterVersion}"))),
         ["buildings"] = buildings,
     };
     return Results.Text(body.ToString(Newtonsoft.Json.Formatting.None), "application/json");
